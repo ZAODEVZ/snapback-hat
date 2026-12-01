@@ -78,6 +78,17 @@
       <button id="download">Download PNG</button>
       <button id="inscribe">Inscribe on Base</button>
     </div>
+    <fieldset id="claimBox">
+      <legend>Claim your hat</legend>
+      <label><input id="hatName" type="text" maxlength="32" placeholder="Name your hat (letters, numbers)" aria-label="Hat name"></label>
+      <div class="row" style="margin-top:10px"><button id="mint">Mint my hat on Base</button></div>
+      <p class="hint" id="claimHint">Anyone can mint their own hat as an NFT on Base. The hat image is stored on Base itself. Free, you only pay the gas (a few cents), signed in your own wallet.</p>
+    </fieldset>
+    <fieldset id="deployBox" style="display:none">
+      <legend>Admin: open the claim</legend>
+      <p class="hint">One time only. Deploys the SNAPBACK Hats contract on Base from your wallet. It has no owner and no admin after this, nobody can change it.</p>
+      <div class="row" style="margin-top:8px"><button id="deploy">Deploy the hat contract</button></div>
+    </fieldset>
     <div id="status" role="status"></div>
     <div id="proof"><img id="proofImg" alt="Your inscribed hat, read back from Base"></div>
     <p class="hint">Inscribe writes a small copy of your hat (512 px) into a Base transaction you send to yourself. You sign it in your own wallet and pay the Base gas, usually a few cents. No one else holds a key.</p>
@@ -93,11 +104,24 @@ const NS = 'http://www.w3.org/2000/svg';
 const $ = (id) => document.getElementById(id);
 const BASE = { chainId: '0x2105', rpc: 'https://mainnet.base.org', scan: 'https://basescan.org/tx/' };
 const state = { logo: null, logoW: 1, logoH: 1 };
+// The real hat artwork from the graphics office: assets/hat.png (+ hat-shade.png, hat.json with the front panel box).
+const art = { img: null, shade: null, panel: { x: 350, y: 330, w: 300, h: 220, r: 30 } };
+async function loadArt() {
+  const dataURL = async (u) => { const r = await fetch(u); if (!r.ok) return null; const b = await r.blob(); return await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); }); };
+  try {
+    const img = await dataURL('assets/hat.png');
+    if (!img) return;
+    try { const j = await (await fetch('assets/hat.json')).json(); if (j.panel) art.panel = j.panel; } catch {}
+    art.shade = await dataURL('assets/hat-shade.png').catch(() => null);
+    art.img = img;
+    render();
+  } catch { /* drawn hat stays */ }
+}
 
 // The hat, drawn front-on with a slight look from above. The logo sits on the two front panels.
 function hatSVG() {
   const s = (id) => $(id).value;
-  const cx = 500, cy = 455; // centre of the front panels, where the logo goes
+  const cx = art.img ? art.panel.x + art.panel.w / 2 : 500, cy = art.img ? art.panel.y + art.panel.h / 2 : 455; // centre of the front panels, where the logo goes
   const scale = +s('scale'), dx = +s('dx'), dy = +s('dy'), rot = +s('rot');
   let front = '';
   if (state.logo) {
@@ -114,6 +138,17 @@ function hatSVG() {
         font-size="${size}" fill="${s('textColor')}" stroke="rgba(0,0,0,.35)" stroke-width="2" letter-spacing="2">${t}</text></g></g>`;
   }
   const crown = s('crown'), brim = s('brim'), trim = s('trim');
+  if (art.img) { // the real hat artwork, when assets/hat.png is there (graphics office)
+    const pnl = art.panel;
+    return `<svg xmlns="${NS}" viewBox="0 0 1000 1000" width="1000" height="1000">
+  <defs><radialGradient id="bg" cx="50%" cy="42%" r="70%"><stop offset="0" stop-color="#1d3550"/><stop offset="1" stop-color="#0d1b2a"/></radialGradient>
+  <clipPath id="panels"><rect x="${pnl.x}" y="${pnl.y}" width="${pnl.w}" height="${pnl.h}" rx="${pnl.r || 30}"/></clipPath></defs>
+  <rect width="1000" height="1000" fill="url(#bg)"/>
+  <image href="${art.img}" x="0" y="0" width="1000" height="1000"/>
+  ${front}
+  ${art.shade ? `<image href="${art.shade}" x="0" y="0" width="1000" height="1000" style="mix-blend-mode:multiply"/>` : ''}
+</svg>`;
+  }
   return `<svg xmlns="${NS}" viewBox="0 0 1000 1000" width="1000" height="1000">
   <defs>
     <radialGradient id="bg" cx="50%" cy="42%" r="70%"><stop offset="0" stop-color="#1d3550"/><stop offset="1" stop-color="#0d1b2a"/></radialGradient>
@@ -210,24 +245,118 @@ $('download').onclick = async () => {
   } catch (e) { say(e.message); }
 };
 
+// Your wallet on Base. Every chain step is signed in the visitor's own wallet; this page holds no keys.
+async function walletOnBase() {
+  const eth = window.ethereum;
+  if (!eth) throw Object.assign(new Error('No wallet found in this browser. Open this page in a browser with a wallet (MetaMask, Coinbase Wallet, Rainbow) or inside your wallet app.'), { plain: true });
+  const [from] = await eth.request({ method: 'eth_requestAccounts' });
+  try {
+    await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: BASE.chainId }] });
+  } catch (e) {
+    if (e.code !== 4902) throw e;
+    await eth.request({ method: 'wallet_addEthereumChain', params: [{ chainId: BASE.chainId, chainName: 'Base', nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [BASE.rpc], blockExplorerUrls: ['https://basescan.org'] }] });
+  }
+  return { eth, from };
+}
+
+async function rpc(method, params) {
+  const r = await fetch(BASE.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message);
+  return j.result;
+}
+
+async function receipt(hash, tries = 40) {
+  for (let i = 0; i < tries; i++) {
+    const r = await rpc('eth_getTransactionReceipt', [hash]).catch(() => null);
+    if (r) return r;
+    await new Promise((ok) => setTimeout(ok, 3000));
+  }
+  throw new Error('still waiting for Base to confirm, check Basescan');
+}
+
+// The hat image small enough for one mint (24,000 bytes max): smaller and softer until it fits.
+async function mintImage() {
+  for (const [size, q] of [[512, 0.8], [384, 0.8], [384, 0.6], [256, 0.7], [256, 0.5]]) {
+    const c = await toCanvas(size);
+    let uri = c.toDataURL('image/webp', q);
+    if (!uri.startsWith('data:image/webp')) uri = c.toDataURL('image/jpeg', q);
+    if (uri.length <= 24000) return uri;
+  }
+  throw new Error('the hat image is too detailed to fit, try a simpler logo');
+}
+
+// mint(string,bytes) call data, ABI encoded by hand (selector from the compiled contract).
+const MINT_SELECTOR = '4737576e';
+const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+const word = (n) => n.toString(16).padStart(64, '0');
+const padded = (bytes) => { const h = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(''); return h.padEnd(Math.ceil(h.length / 64) * 64, '0'); };
+function mintData(name, uri) {
+  const n = new TextEncoder().encode(name), d = new TextEncoder().encode(uri);
+  const nameLen = 32 + Math.ceil(n.length / 32) * 32;
+  return '0x' + MINT_SELECTOR + word(64) + word(64 + nameLen) + word(n.length) + padded(n) + word(d.length) + padded(d);
+}
+
+const hats = { address: new URLSearchParams(location.search).get('hats') || '' };
+async function loadHats() {
+  if (!hats.address) { try { const j = await (await fetch('hats.json', { cache: 'no-store' })).json(); hats.address = j.address || ''; } catch {} }
+  if (!/^0x[0-9a-fA-F]{40}$/.test(hats.address)) {
+    hats.address = '';
+    $('mint').disabled = true;
+    $('claimHint').textContent = 'The claim opens as soon as the hat contract is live on Base. Until then you can download your hat or inscribe it.';
+  }
+}
+
+$('mint').onclick = async () => {
+  if (!hats.address) return;
+  const name = $('hatName').value.trim();
+  if (!/^[A-Za-z0-9 ._-]{0,32}$/.test(name)) return say('Hat name: letters, numbers, spaces, dot, dash or underscore, up to 32.');
+  $('mint').disabled = true;
+  try {
+    const uri = await mintImage();
+    const { eth, from } = await walletOnBase();
+    say(`Confirm in your wallet: mint your hat (${Math.round(uri.length / 1024)} KB, stored on Base). Free, gas only.`);
+    const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: hats.address, value: '0x0', data: mintData(name, uri) }] });
+    say(`Minting... <a href="${BASE.scan}${hash}" target="_blank" rel="noopener">follow it on Basescan</a>`);
+    const r = await receipt(hash);
+    if (r.status !== '0x1') throw new Error('the mint failed on Base');
+    const log = r.logs.find((l) => l.address.toLowerCase() === hats.address.toLowerCase() && l.topics[0] === TRANSFER_TOPIC);
+    const id = log ? BigInt(log.topics[3]).toString() : '?';
+    say(`Your hat is minted: SNAPBACK #${id}. <a href="https://basescan.org/nft/${hats.address}/${id}" target="_blank" rel="noopener">Basescan</a>, <a href="https://opensea.io/assets/base/${hats.address}/${id}" target="_blank" rel="noopener">OpenSea</a>`);
+  } catch (e) {
+    say(e.code === 4001 ? 'Cancelled in the wallet.' : e.plain ? e.message : `Could not mint: ${e.message || e}`);
+  } finally { $('mint').disabled = !hats.address; }
+};
+
+if (new URLSearchParams(location.search).has('deploy')) $('deployBox').style.display = 'block';
+$('deploy').onclick = async () => {
+  $('deploy').disabled = true;
+  try {
+    const art = await (await fetch('contract/SnapbackHats.json', { cache: 'no-store' })).json();
+    const { eth, from } = await walletOnBase();
+    say('Confirm in your wallet: deploy SNAPBACK Hats on Base.');
+    const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, value: '0x0', data: art.bytecode }] });
+    say(`Deploying... <a href="${BASE.scan}${hash}" target="_blank" rel="noopener">Basescan</a>`);
+    const r = await receipt(hash);
+    if (r.status !== '0x1' || !r.contractAddress) throw new Error('the deploy failed on Base');
+    hats.address = r.contractAddress;
+    $('mint').disabled = false;
+    say(`Live: SNAPBACK Hats at <a href="https://basescan.org/address/${r.contractAddress}" target="_blank" rel="noopener">${r.contractAddress}</a>. Send this address to the team so the page opens the claim for everyone.`);
+  } catch (e) {
+    say(e.code === 4001 ? 'Cancelled in the wallet.' : e.plain ? e.message : `Could not deploy: ${e.message || e}`);
+  } finally { $('deploy').disabled = false; }
+};
+
 // Inscribe: the hat image as a data URI in the calldata of a 0 ETH transaction to yourself on Base.
 // The wallet signs. This page never sees or holds a key.
 const toHex = (str) => '0x' + Array.from(new TextEncoder().encode(str), (b) => b.toString(16).padStart(2, '0')).join('');
 $('inscribe').onclick = async () => {
-  const eth = window.ethereum;
-  if (!eth) return say('No wallet found in this browser. Open this page in a browser with a wallet (MetaMask, Coinbase Wallet, Rainbow) or inside your wallet app.');
   $('inscribe').disabled = true;
   try {
     const c = await toCanvas(512);
     let uri = c.toDataURL('image/webp', 0.85);
     if (!uri.startsWith('data:image/webp')) uri = c.toDataURL('image/jpeg', 0.85);
-    const [from] = await eth.request({ method: 'eth_requestAccounts' });
-    try {
-      await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: BASE.chainId }] });
-    } catch (e) {
-      if (e.code !== 4902) throw e;
-      await eth.request({ method: 'wallet_addEthereumChain', params: [{ chainId: BASE.chainId, chainName: 'Base', nativeCurrency: { name: 'Ether', symbol: 'ETH', decimals: 18 }, rpcUrls: [BASE.rpc], blockExplorerUrls: ['https://basescan.org'] }] });
-    }
+    const { eth, from } = await walletOnBase();
     say(`Confirm in your wallet: ${Math.round(uri.length / 1024)} KB of hat, sent to yourself on Base, 0 ETH.`);
     const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: from, value: '0x0', data: toHex(uri) }] });
     const look = `${location.origin}${location.pathname}?tx=${hash}`;
@@ -235,7 +364,7 @@ $('inscribe').onclick = async () => {
     history.replaceState(null, '', `?tx=${hash}`);
     setTimeout(() => readBack(hash), 4000);
   } catch (e) {
-    say(e.code === 4001 ? 'Cancelled in the wallet.' : `Could not inscribe: ${e.message || e}`);
+    say(e.code === 4001 ? 'Cancelled in the wallet.' : e.plain ? e.message : `Could not inscribe: ${e.message || e}`);
   } finally { $('inscribe').disabled = false; }
 };
 
@@ -255,6 +384,8 @@ async function readBack(hash, tries = 6) {
 }
 
 render();
+loadArt();
+loadHats();
 const q = new URLSearchParams(location.search).get('tx');
 if (q && /^0x[0-9a-fA-F]{64}$/.test(q)) { say('Reading this hat from Base...'); readBack(q); }
 </script>
