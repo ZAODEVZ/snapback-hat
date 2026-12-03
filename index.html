@@ -104,7 +104,7 @@ const NS = 'http://www.w3.org/2000/svg';
 const $ = (id) => document.getElementById(id);
 const BASE = { chainId: '0x2105', rpc: 'https://mainnet.base.org', scan: 'https://basescan.org/tx/' };
 const state = { logo: null, logoW: 1, logoH: 1 };
-// The real hat artwork from the graphics office: assets/hat.png (+ hat-shade.png, hat.json with the front panel box).
+// The real hat artwork: assets/hat.png (+ hat-shade.png, hat.json with the front panel box).
 const art = { img: null, shade: null, panel: { x: 350, y: 330, w: 300, h: 220, r: 30 } };
 async function loadArt() {
   const dataURL = async (u) => { const r = await fetch(u); if (!r.ok) return null; const b = await r.blob(); return await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); }); };
@@ -139,7 +139,7 @@ function hatSVG() {
         font-size="${size}" fill="${s('textColor')}" stroke="rgba(0,0,0,.35)" stroke-width="2" letter-spacing="2">${t}</text></g></g>`;
   }
   const crown = s('crown'), brim = s('brim'), trim = s('trim');
-  if (art.img) { // the real hat artwork, when assets/hat.png is there (graphics office)
+  if (art.img) { // the real hat artwork, when assets/hat.png is there (the hat render)
     const pnl = art.panel;
     return `<svg xmlns="${NS}" viewBox="0 0 1000 1000" width="1000" height="1000">
   <defs><radialGradient id="bg" cx="50%" cy="42%" r="70%"><stop offset="0" stop-color="#1d3550"/><stop offset="1" stop-color="#0d1b2a"/></radialGradient>
