@@ -35,6 +35,11 @@
   #status a, footer a { color:var(--gold); }
   footer { padding:0 24px 30px; color:var(--muted); font-size:13px; }
   #proof { display:none; margin-top:10px; }
+  #reveal { display:none; margin:16px 0; padding:16px; border:1px solid var(--line); border-radius:14px; text-align:center; }
+  #reveal img { width:100%; max-width:420px; border-radius:12px; }
+  #reveal h2 { margin:6px 0 10px; }
+  #reveal .links { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin-top:10px; }
+  #reveal .links a { padding:8px 12px; border:1px solid var(--line); border-radius:10px; text-decoration:none; }
   #proof img { width:160px; border-radius:10px; border:1px solid var(--line); }
 </style>
 </head>
@@ -91,6 +96,7 @@
       <div class="row" style="margin-top:8px"><button id="deploy">Deploy the hat contract</button></div>
     </fieldset>
     <div id="status" role="status"></div>
+    <div id="reveal"><h2 id="revealTitle"></h2><img id="revealImg" alt="Your SNAPBACK hat, read from Base"><div class="links" id="revealLinks"></div></div>
     <div id="proof"><img id="proofImg" alt="Your inscribed hat, read back from Base"></div>
     <p class="hint">Inscribe writes a small copy of your hat (512 px) into a Base transaction you send to yourself. You sign it in your own wallet and pay the Base gas, usually a few cents. No one else holds a key.</p>
   </div>
@@ -335,7 +341,37 @@ async function loadHats() {
     $('claimHint').textContent = 'The claim opens as soon as the hat contract is live on Base. Until then you can download your hat or inscribe it.';
   } else {
     $('deployBox').remove(); // the contract is live, so the one-time deploy is gone for good
+    $('inscribe').style.display = 'none'; // minting replaces inscribe: the hat lands in your wallet
+    const want = new URLSearchParams(location.search).get('hat');
+    if (want && /^d+$/.test(want)) showReveal(want).catch(() => say('Could not read that hat from Base right now.'));
   }
+}
+
+// The reveal: read a minted hat back from the contract (tokenURI, all onchain) and show it
+// big with links. Used right after a mint and for ?hat=<id> links anyone can open.
+async function showReveal(id) {
+  if (!hats.address) return;
+  const data = '0xc87b56dd' + BigInt(id).toString(16).padStart(64, '0');
+  const res = await fetch(BASE.rpc, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: hats.address, data }, 'latest'] }) });
+  const hex = (await res.json()).result;
+  if (!hex || hex.length < 130) return say(`SNAPBACK #${id} was not found on Base.`);
+  const len = parseInt(hex.slice(66, 130), 16);
+  const bytes = new Uint8Array((hex.slice(130, 130 + len * 2).match(/../g) || []).map((h) => parseInt(h, 16)));
+  const uri = new TextDecoder().decode(bytes);
+  const meta = JSON.parse(atob(uri.split(',')[1]));
+  const page = `${location.origin}${location.pathname}?hat=${id}`;
+  const text = encodeURIComponent(`I claimed ${meta.name} on Base. Make yours:`);
+  $('revealTitle').textContent = `Live on Base: ${meta.name}`;
+  $('revealImg').src = meta.image;
+  $('revealLinks').innerHTML = [
+    `<a href="https://basescan.org/nft/${hats.address}/${id}" target="_blank" rel="noopener">See it on Basescan</a>`,
+    `<a href="https://opensea.io/assets/base/${hats.address}/${id}" target="_blank" rel="noopener">OpenSea</a>`,
+    `<a href="https://x.com/intent/tweet?text=${text}&url=${encodeURIComponent(page)}" target="_blank" rel="noopener">Share on X</a>`,
+    `<a href="https://farcaster.xyz/~/compose?text=${text}&embeds[]=${encodeURIComponent(page)}" target="_blank" rel="noopener">Share on Farcaster</a>`,
+    `<a href="${page}">Link to this hat</a>`,
+  ].join('');
+  $('reveal').style.display = 'block';
+  $('reveal').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 $('mint').onclick = async () => {
@@ -353,6 +389,8 @@ $('mint').onclick = async () => {
     if (r.status !== '0x1') throw new Error('the mint failed on Base');
     const log = r.logs.find((l) => l.address.toLowerCase() === hats.address.toLowerCase() && l.topics[0] === TRANSFER_TOPIC);
     const id = log ? BigInt(log.topics[3]).toString() : '?';
+    history.replaceState(null, '', `?hat=${id}`);
+    showReveal(id).catch(() => {});
     say(`Your hat is minted: SNAPBACK #${id}. <a href="https://basescan.org/nft/${hats.address}/${id}" target="_blank" rel="noopener">Basescan</a>, <a href="https://opensea.io/assets/base/${hats.address}/${id}" target="_blank" rel="noopener">OpenSea</a>`);
   } catch (e) {
     say(e.code === 4001 ? 'Cancelled in the wallet.' : e.plain ? e.message : `Could not mint: ${e.message || e}`);
