@@ -333,6 +333,8 @@ async function loadHats() {
     hats.address = '';
     $('mint').disabled = true;
     $('claimHint').textContent = 'The claim opens as soon as the hat contract is live on Base. Until then you can download your hat or inscribe it.';
+  } else {
+    $('deployBox').remove(); // the contract is live, so the one-time deploy is gone for good
   }
 }
 
@@ -357,7 +359,7 @@ $('mint').onclick = async () => {
   } finally { $('mint').disabled = !hats.address; }
 };
 
-if (new URLSearchParams(location.search).has('deploy')) $('deployBox').style.display = 'block';
+if (new URLSearchParams(location.search).has('deploy') && $('deployBox')) $('deployBox').style.display = 'block';
 $('deploy').onclick = async () => {
   $('deploy').disabled = true;
   try {
