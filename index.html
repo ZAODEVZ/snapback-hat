@@ -125,14 +125,15 @@ function hatSVG() {
   const scale = +s('scale'), dx = +s('dx'), dy = +s('dy'), rot = +s('rot');
   let front = '';
   if (state.logo) {
-    const box = 260; // logo fits a 260 px box at size 1
+    const box = art.img ? Math.min(art.panel.w, art.panel.h) * 0.95 : 260; // logo fits the front panel at size 1
     const k = Math.min(box / state.logoW, box / state.logoH) * scale;
     const w = state.logoW * k, h = state.logoH * k;
     front = `<g clip-path="url(#panels)"><g id="logo" transform="translate(${cx + dx} ${cy + dy}) rotate(${rot})">
       <image href="${state.logo}" x="${-w / 2}" y="${-h / 2}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid meet"/></g></g>`;
   } else if (s('text').trim()) {
     const t = s('text').trim().toUpperCase().replace(/[<>&"]/g, '');
-    const size = Math.min(110, 560 / Math.max(4, t.length) * 1.15) * scale;
+    const room = art.img ? art.panel.w * 0.88 : 560 / 1.15 * 0.6; // width the text may use
+    const size = (art.img ? Math.min(art.panel.h * 0.7, room / (0.6 * Math.max(4, t.length))) : Math.min(110, 560 / Math.max(4, t.length) * 1.15)) * scale;
     front = `<g clip-path="url(#panels)"><g id="logo" transform="translate(${cx + dx} ${cy + dy}) rotate(${rot})">
       <text x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="Impact, 'Arial Black', system-ui, sans-serif" font-weight="900"
         font-size="${size}" fill="${s('textColor')}" stroke="rgba(0,0,0,.35)" stroke-width="2" letter-spacing="2">${t}</text></g></g>`;

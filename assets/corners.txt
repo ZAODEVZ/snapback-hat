@@ -1,0 +1,5 @@
+top-left (np.int64(331), np.int64(336))
+top-right (np.int64(601), np.int64(305))
+bottom-right (np.int64(647), np.int64(492))
+bottom-left (np.int64(350), np.int64(535))
+centre (np.int64(500), np.int64(430))
