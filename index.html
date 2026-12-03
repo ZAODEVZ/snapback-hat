@@ -82,6 +82,7 @@
       <legend>Claim your hat</legend>
       <label><input id="hatName" type="text" maxlength="32" placeholder="Name your hat (letters, numbers)" aria-label="Hat name"></label>
       <div class="row" style="margin-top:10px"><button id="mint">Mint my hat on Base</button></div>
+      <p class="hint" id="walletApps" style="display:none"></p>
       <p class="hint" id="claimHint">Anyone can mint their own hat as an NFT on Base. The hat image is stored on Base itself. Free, you only pay the gas (a few cents), signed in your own wallet.</p>
     </fieldset>
     <fieldset id="deployBox" style="display:none">
@@ -259,6 +260,21 @@ $('download').onclick = async () => {
 };
 
 // Your wallet on Base. Every chain step is signed in the visitor's own wallet; this page holds no keys.
+// On a phone browser there is no wallet in the page. Offer to open this same page inside a
+// wallet app's own browser, where minting and deploying work.
+function walletAppLinks() {
+  if (window.ethereum) return;
+  const here = location.host + location.pathname + location.search;
+  const full = encodeURIComponent(location.href);
+  const box = document.getElementById('walletApps');
+  if (!box) return;
+  box.innerHTML = 'No wallet in this browser. Open this page in your wallet app: '
+    + '<a href="https://metamask.app.link/dapp/' + here + '">MetaMask</a> or '
+    + '<a href="https://go.cb-w.com/dapp?cb_url=' + full + '">Coinbase Wallet</a>';
+  box.style.display = '';
+}
+window.addEventListener('load', () => setTimeout(walletAppLinks, 600));
+
 async function walletOnBase() {
   const eth = window.ethereum;
   if (!eth) throw Object.assign(new Error('No wallet found in this browser. Open this page in a browser with a wallet (MetaMask, Coinbase Wallet, Rainbow) or inside your wallet app.'), { plain: true });
@@ -370,8 +386,14 @@ $('inscribe').onclick = async () => {
     let uri = c.toDataURL('image/webp', 0.85);
     if (!uri.startsWith('data:image/webp')) uri = c.toDataURL('image/jpeg', 0.85);
     const { eth, from } = await walletOnBase();
-    say(`Confirm in your wallet: ${Math.round(uri.length / 1024)} KB of hat, sent to yourself on Base, 0 ETH.`);
-    const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to: from, value: '0x0', data: toHex(uri) }] });
+    // A smart-account wallet (EIP-7702, e.g. MetaMask's upgrade) runs code on its own address,
+    // and that code refuses this data. Those wallets write the hat to an address with no code
+    // instead; the hat still reads back by its transaction.
+    const own = await eth.request({ method: 'eth_getCode', params: [from, 'latest'] }).catch(() => '0x');
+    const smart = own && own !== '0x';
+    const to = smart ? '0x000000000000000000000000000000000000dEaD' : from;
+    say(`Confirm in your wallet: ${Math.round(uri.length / 1024)} KB of hat, ${smart ? 'written to Base (your wallet is a smart account, so it is not sent to itself)' : 'sent to yourself on Base'}, 0 ETH.`);
+    const hash = await eth.request({ method: 'eth_sendTransaction', params: [{ from, to, value: '0x0', data: toHex(uri) }] });
     const look = `${location.origin}${location.pathname}?tx=${hash}`;
     say(`Sent. <a href="${BASE.scan}${hash}" target="_blank" rel="noopener">See it on Basescan</a>. Your hat's page: <a href="${look}">${look}</a>`);
     history.replaceState(null, '', `?tx=${hash}`);
