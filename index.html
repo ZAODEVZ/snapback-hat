@@ -105,13 +105,25 @@ const $ = (id) => document.getElementById(id);
 const BASE = { chainId: '0x2105', rpc: 'https://mainnet.base.org', scan: 'https://basescan.org/tx/' };
 const state = { logo: null, logoW: 1, logoH: 1 };
 // The real hat artwork: assets/hat.png (+ hat-shade.png, hat.json with the front panel box).
-const art = { img: null, shade: null, panel: { x: 350, y: 330, w: 300, h: 220, r: 30 } };
+const art = { img: null, shade: null, panel: { x: 350, y: 330, w: 300, h: 220, r: 30 }, poly: null, center: null, tilt: 0 };
+// hat.json "corners": the 4 corners of the front panel (TL, TR, BR, BL). The print area follows
+// that tilted shape, grown by "grow" around its centre, instead of a straight box.
+function useCorners(c, grow = 1.25, tilt = 0) {
+  const cx = c.reduce((a, p) => a + p[0], 0) / 4, cy = c.reduce((a, p) => a + p[1], 0) / 4;
+  const pts = c.map(([x, y]) => [cx + (x - cx) * grow, cy + (y - cy) * grow]);
+  const d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const w = (d(pts[0], pts[1]) + d(pts[3], pts[2])) / 2, h = (d(pts[0], pts[3]) + d(pts[1], pts[2])) / 2;
+  art.poly = pts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ');
+  art.center = [cx, cy];
+  art.tilt = tilt;
+  art.panel = { x: cx - w / 2, y: cy - h / 2, w, h, r: 0 };
+}
 async function loadArt() {
   const dataURL = async (u) => { const r = await fetch(u); if (!r.ok) return null; const b = await r.blob(); return await new Promise((ok) => { const f = new FileReader(); f.onload = () => ok(f.result); f.readAsDataURL(b); }); };
   try {
     const img = await dataURL('assets/hat.png');
     if (!img) return;
-    try { const j = await (await fetch('assets/hat.json')).json(); if (j.panel) art.panel = j.panel; } catch {}
+    try { const j = await (await fetch('assets/hat.json')).json(); if (j.corners) useCorners(j.corners, j.grow, j.tilt); else if (j.panel) art.panel = j.panel; } catch {}
     art.shade = await dataURL('assets/hat-shade.png').catch(() => null);
     art.img = img;
     render();
@@ -121,8 +133,8 @@ async function loadArt() {
 // The hat, drawn front-on with a slight look from above. The logo sits on the two front panels.
 function hatSVG() {
   const s = (id) => $(id).value;
-  const cx = art.img ? art.panel.x + art.panel.w / 2 : 500, cy = art.img ? art.panel.y + art.panel.h / 2 : 455; // centre of the front panels, where the logo goes
-  const scale = +s('scale'), dx = +s('dx'), dy = +s('dy'), rot = +s('rot');
+  const cx = art.img ? (art.center ? art.center[0] : art.panel.x + art.panel.w / 2) : 500, cy = art.img ? (art.center ? art.center[1] : art.panel.y + art.panel.h / 2) : 455; // centre of the front panels, where the logo goes
+  const scale = +s('scale'), dx = +s('dx'), dy = +s('dy'), rot = +s('rot') + (art.img ? art.tilt : 0);
   let front = '';
   if (state.logo) {
     const box = art.img ? Math.min(art.panel.w, art.panel.h) * 0.95 : 260; // logo fits the front panel at size 1
@@ -143,7 +155,7 @@ function hatSVG() {
     const pnl = art.panel;
     return `<svg xmlns="${NS}" viewBox="0 0 1000 1000" width="1000" height="1000">
   <defs><radialGradient id="bg" cx="50%" cy="42%" r="70%"><stop offset="0" stop-color="#1d3550"/><stop offset="1" stop-color="#0d1b2a"/></radialGradient>
-  <clipPath id="panels"><rect x="${pnl.x}" y="${pnl.y}" width="${pnl.w}" height="${pnl.h}" rx="${pnl.r || 30}"/></clipPath></defs>
+  <clipPath id="panels">${art.poly ? `<polygon points="${art.poly}"/>` : `<rect x="${pnl.x}" y="${pnl.y}" width="${pnl.w}" height="${pnl.h}" rx="${pnl.r || 30}"/>`}</clipPath></defs>
   <rect width="1000" height="1000" fill="url(#bg)"/>
   <image href="${art.img}" x="0" y="0" width="1000" height="1000"/>
   ${front}
